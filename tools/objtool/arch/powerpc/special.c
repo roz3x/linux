@@ -11,6 +11,7 @@
 #include "../../../arch/powerpc/lib/code-patching-branch.c"
 
 /*
+<<<<<<< HEAD
  * Where each replacement code is linked and where it is copied to.  Feature
  * sections can be nested, so this is needed to tell where a replacement
  * finally ends up, see final_addr().
@@ -64,6 +65,8 @@ static u64 final_addr(u64 self, u64 addr)
 }
 
 /*
+=======
+>>>>>>> e71546e20e6f (k.sh for test, running so far)
  * The linker resolved the branch in the replacement code as if it was executed
  * where it's linked, but it's going to be executed where it is copied to;
  * encode the displacement from there.
@@ -89,6 +92,7 @@ bool arch_support_alt_relocation(struct objtool_file *file,
 	if (is_func_sym(sym))
 		target += PPC64_LOCAL_ENTRY_OFFSET(sym->sym.st_other);
 
+<<<<<<< HEAD
 	/* Within the replacement code nothing changes by moving it */
 	if (target >= alt && target <= alt + special_alt->new_len)
 		return true;
@@ -96,6 +100,9 @@ bool arch_support_alt_relocation(struct objtool_file *file,
 	target = final_addr(alt, target);
 	dest = final_addr(alt, orig + insn_addr - alt);
 
+=======
+	dest = orig + insn_addr - alt;
+>>>>>>> e71546e20e6f (k.sh for test, running so far)
 	if (instr_is_branch_iform(instr))
 		err = create_branch(&instr, (const u32 *)dest, target, ppc_inst_val(instr));
 	else if (instr_is_branch_bform(instr))
