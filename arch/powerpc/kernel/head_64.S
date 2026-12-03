@@ -542,10 +542,14 @@ SYM_FUNC_START_LOCAL(start_initialization_book3s)
 	/* Switch off MMU if not already off */
 	bl	__mmu_off
 
-	/* Now the MMU is off, can return to our PAGE_OFFSET address */
-	tovirt(r25,r25)
+	/*
+	 * Now the MMU is off.  We are running at a low (bit 63 clear) EA that
+	 * HRMOR relocates, so do not build a 0xC000... address here: that would
+	 * bypass HRMOR.  shim_enter builds a minimal radix tree, turns the MMU
+	 * on and returns (rfid) to the PAGE_OFFSET alias of LR.
+	 */
 	mtlr	r25
-	blr
+	b	shim_enter
 SYM_FUNC_END(start_initialization_book3s)
 #endif
 
@@ -659,83 +663,31 @@ __boot_from_prom:
 	.previous
 
 __after_prom_start:
-#ifdef CONFIG_RELOCATABLE
-	/* process relocations for the final address of the kernel */
-	lwz	r7,(FIXED_SYMBOL_ABS_ADDR(__run_at_load))(r26)
-	cmplwi	cr0,r7,1	/* flagged to stay where we are ? */
-	mr	r25,r26		/* then use current kernel base */
-	beq	1f
-	LOAD_REG_IMMEDIATE(r25, PAGE_OFFSET) /* else use static kernel base */
-1:	mr	r3,r25
-	bl	relocate
-#if defined(CONFIG_PPC_BOOK3E_64)
-	/* IVPR needs to be set after relocation. */
-	bl	init_core_book3e
-#endif
-#endif
-
-/*
- * We need to run with _stext at physical address PHYSICAL_START.
- * This will leave some code in the first 256B of
- * real memory, which are reserved for software use.
- *
- * Note: This process overwrites the OF exception vectors.
- */
-	LOAD_REG_IMMEDIATE(r3, PAGE_OFFSET)
-	mr	r4,r26			/* Load the virtual source address into r4 */
-	cmpld	r3,r4			/* Check if source == dest */
-	beq	9f			/* If so skip the copy  */
-	li	r6,0x100		/* Start offset, the first 0x100 */
-					/* bytes were copied earlier.	 */
-
-#ifdef CONFIG_RELOCATABLE
-/*
- * Check if the kernel has to be running as relocatable kernel based on the
- * variable __run_at_load, if it is set the kernel is treated as relocatable
- * kernel, otherwise it will be moved to PHYSICAL_START
- */
-	lwz	r7,(FIXED_SYMBOL_ABS_ADDR(__run_at_load))(r26)
-	cmplwi	cr0,r7,1
-	bne	3f
-
-#ifdef CONFIG_PPC_BOOK3E_64
-	LOAD_REG_ADDR(r5, __end_interrupts)
-	LOAD_REG_ADDR(r11, _stext)
-	sub	r5,r5,r11
-#else
-	/* just copy interrupts */
-	LOAD_REG_IMMEDIATE_SYM(r5, r11, FIXED_SYMBOL_ABS_ADDR(__end_interrupts))
-#endif
-	b	5f
-3:
-#endif
-	/* # bytes of memory to copy */
-	lis	r5,(ABS_ADDR(copy_to_here, text))@ha
-	addi	r5,r5,(ABS_ADDR(copy_to_here, text))@l
-
-	bl	copy_and_flush		/* copy the first n bytes	 */
-					/* this includes the code being	 */
-					/* executed here.		 */
-	/* Jump to the copy of this code that we just made */
-	addis	r8,r3,(ABS_ADDR(4f, text))@ha
-	addi	r12,r8,(ABS_ADDR(4f, text))@l
-	mtctr	r12
-	bctr
-
-.balign 8
-p_end: .8byte _end - copy_to_here
-
-4:
 	/*
-	 * Now copy the rest of the kernel up to _end, add
-	 * _end - copy_to_here to the copy limit and run again.
+	 * HRMOR direct boot: firmware loaded us inside the HRMOR window and
+	 * the shim has the MMU on, so the kernel always runs where it was
+	 * loaded.  There is no "relocate to PAGE_OFFSET/0 and copy" step.
 	 */
-	addis   r8,r26,(ABS_ADDR(p_end, text))@ha
-	ld      r8,(ABS_ADDR(p_end, text))@l(r8)
-	add	r5,r5,r8
-5:	bl	copy_and_flush		/* copy the rest */
+#ifdef CONFIG_RELOCATABLE
+	/* process relocations for the address we are running at */
+	mr	r25,r26
+	mr	r3,r25
+	bl	relocate
+#endif
 
-9:	b	start_here_multiplatform
+/*
+ * Only the exception vectors have to live at a fixed place: copy
+ * [0, __end_interrupts) to PAGE_OFFSET.  The shim maps it to HRMOR + 0,
+ * which is also where the hardware fetches real-mode (HV) interrupt vectors
+ * from.
+ */
+	LOAD_REG_IMMEDIATE(r3, PAGE_OFFSET)	/* quadrant 3 -> HRMOR + 0 */
+	mr	r4,r26			/* source: virtual address of _stext */
+	li	r6,0			/* start offset */
+	LOAD_REG_IMMEDIATE_SYM(r5, r11, FIXED_SYMBOL_ABS_ADDR(__end_interrupts))
+	bl	copy_and_flush
+
+	b	start_here_multiplatform
 
 /*
  * Copy routine used to copy the kernel to start at physical address 0
@@ -1026,6 +978,19 @@ start_here_multiplatform:
 	mtmsrd	r6			/* RI on */
 #endif
 
+	/*
+	 * Seed hrmor_offset/hrmor_pfn_offset from the HRMOR SPR: firmware
+	 * started us with it already programmed, and the same value is later
+	 * read from the DT "hrmor" node (radix_dt_scan_hrmor).  The page table
+	 * code needs it before early_init_devtree() has run.
+	 */
+	mfspr	r3,SPRN_HRMOR
+	LOAD_REG_ADDR(r4, hrmor_offset)
+	std	r3,0(r4)
+	srdi	r3,r3,PAGE_SHIFT
+	LOAD_REG_ADDR(r4, hrmor_pfn_offset)
+	std	r3,0(r4)
+
 #ifdef CONFIG_RELOCATABLE
 	/* Save the physical address we're running at in kernstart_addr */
 	LOAD_REG_ADDR(r4, kernstart_addr)
@@ -1054,34 +1019,6 @@ start_here_multiplatform:
 	mtctr	r12
 	bctrl		/* also sets r13 and SPRG_PACA */
 
-	/* starting relocation procedure here */
-
-	/* clearing registers */
-	li r6, 0
-	mr r9, r6
-	mr r3, r6
-	mr r4, r6
-	mr r5, r6
-
-	/* r3 <- destination address */
-	LOAD_REG_ADDR(r3, hrmor_offset)
-	ld r3, 0(r3)
-
-	/* r4 <- src location */
-	li r4, 0
-
-	/* r5 <- 4G */
-	LOAD_REG_ADDR(r5, hrmor_size)
-	ld r5, 0(r5)
-
-	/* r6 <- start copy from */
-	mr r6, r4
-
-	/* copy and flush */
-	bl copy_and_flush
-
-	/* relocation procedure ends here */
-
 	LOAD_REG_ADDR(r3, start_here_common)
 	ld	r4,PACAKMSR(r13)
 	mtspr	SPRN_SRR0,r3
@@ -1092,11 +1029,6 @@ start_here_multiplatform:
 	/* This is where all platforms converge execution */
 
 start_here_common:
-
-	/* Virtual mode started, can safely set hrmor */
-	LOAD_REG_ADDR(r3, hrmor_offset)
-	ld r3, 0(r3)
-	mthrmor r3
 
 	/* relocation is on at this point */
 	std	r1,PACAKSAVE(r13)

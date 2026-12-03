@@ -26,6 +26,15 @@ static bool init_hvmode_206(struct cpu_spec *t)
 	return false;
 }
 
+/*
+ * HRMOR direct boot enters the kernel with radix already enabled by the
+ * shim (LPCR[HR|UPRT] set), so these paths must not turn it off.
+ */
+static u64 lpcr_radix_clear_mask(void)
+{
+	return (mfspr(SPRN_LPCR) & LPCR_HR) ? 0 : (LPCR_UPRT | LPCR_HR);
+}
+
 static void init_LPCR_ISA300(u64 lpcr, u64 lpes)
 {
 	/* POWER9 has no VRMASD */
@@ -215,7 +224,7 @@ void __setup_cpu_power9(unsigned long offset, struct cpu_spec *t)
 	mtspr(SPRN_AMOR, ~0);
 	mtspr(SPRN_PCR, PCR_MASK);
 	init_LPCR_ISA300((mfspr(SPRN_LPCR) | LPCR_PECEDH | LPCR_PECE_HVEE |\
-			 LPCR_HVICE | LPCR_HEIC) & ~(LPCR_UPRT | LPCR_HR), 0);
+			 LPCR_HVICE | LPCR_HEIC) & ~lpcr_radix_clear_mask(), 0);
 	init_HFSCR();
 	init_PMU_HV();
 }
@@ -237,7 +246,7 @@ void __restore_cpu_power9(void)
 	mtspr(SPRN_AMOR, ~0);
 	mtspr(SPRN_PCR, PCR_MASK);
 	init_LPCR_ISA300((mfspr(SPRN_LPCR) | LPCR_PECEDH | LPCR_PECE_HVEE |\
-			 LPCR_HVICE | LPCR_HEIC) & ~(LPCR_UPRT | LPCR_HR), 0);
+			 LPCR_HVICE | LPCR_HEIC) & ~lpcr_radix_clear_mask(), 0);
 	init_HFSCR();
 	init_PMU_HV();
 }
@@ -258,7 +267,7 @@ void __setup_cpu_power10(unsigned long offset, struct cpu_spec *t)
 	mtspr(SPRN_AMOR, ~0);
 	mtspr(SPRN_PCR, PCR_MASK);
 	init_LPCR_ISA300((mfspr(SPRN_LPCR) | LPCR_PECEDH | LPCR_PECE_HVEE |\
-			 LPCR_HVICE | LPCR_HEIC) & ~(LPCR_UPRT | LPCR_HR), 0);
+			 LPCR_HVICE | LPCR_HEIC) & ~lpcr_radix_clear_mask(), 0);
 	init_HFSCR();
 	init_PMU_HV();
 }
@@ -282,7 +291,7 @@ void __restore_cpu_power10(void)
 	mtspr(SPRN_AMOR, ~0);
 	mtspr(SPRN_PCR, PCR_MASK);
 	init_LPCR_ISA300((mfspr(SPRN_LPCR) | LPCR_PECEDH | LPCR_PECE_HVEE |\
-			 LPCR_HVICE | LPCR_HEIC) & ~(LPCR_UPRT | LPCR_HR), 0);
+			 LPCR_HVICE | LPCR_HEIC) & ~lpcr_radix_clear_mask(), 0);
 	init_HFSCR();
 	init_PMU_HV();
 }

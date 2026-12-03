@@ -21,6 +21,7 @@
 #include <asm/kexec.h>
 
 #include <mm/mmu_decl.h>
+#include "internal.h"
 #include <trace/events/thp.h>
 
 struct mmu_psize_def mmu_psize_defs[MMU_PAGE_COUNT];
@@ -308,6 +309,14 @@ void __init mmu_partition_table_init(void)
 
 	/* Initialize the Partition Table with no entries */
 	partition_tb = memblock_alloc_or_panic(patb_size, patb_size);
+	/*
+	 * With HRMOR the MMU is already on (HRMOR shim) and running on the
+	 * shim tables: radix_init_partition_table() installs PTCR once
+	 * entry 0 is filled in, otherwise we would switch to an empty table.
+	 */
+	if (hrmor_offset)
+		return;
+
 	ptcr = __pa(partition_tb) | (PATB_SIZE_SHIFT - 12);
 	set_ptcr_when_no_uv(ptcr);
 	powernv_set_nmmu_ptcr(ptcr);

@@ -559,6 +559,17 @@ static void __init radix_init_partition_table(void)
 	dw1 = __pa(process_tb) | (PRTB_SIZE_SHIFT - 12) | PATB_GR;
 	mmu_partition_table_set_entry(0, dw0, dw1, false);
 
+	if (hrmor_offset) {
+		/* PTCR is a raw physical address: HRMOR is not applied */
+		unsigned long ptcr = (__pa(partition_tb) + hrmor_offset) |
+				     (PATB_SIZE_SHIFT - 12);
+
+		asm volatile("ptesync" : : : "memory");
+		set_ptcr_when_no_uv(ptcr);
+		powernv_set_nmmu_ptcr(ptcr);
+		isync();
+	}
+
 	pr_info("Initializing Radix MMU\n");
 }
 
@@ -766,7 +777,7 @@ void radix__early_init_mmu_secondary(void)
 		lpcr = mfspr(SPRN_LPCR);
 		mtspr(SPRN_LPCR, lpcr | LPCR_UPRT | LPCR_HR);
 
-		set_ptcr_when_no_uv(__pa(partition_tb) |
+		set_ptcr_when_no_uv((__pa(partition_tb) + hrmor_offset) |
 				    (PATB_SIZE_SHIFT - 12));
 	}
 

@@ -304,7 +304,11 @@ static int __init feat_enable_mmu_hash_v3(struct dt_cpu_feature *f)
 		return 0;
 
 	lpcr = mfspr(SPRN_LPCR);
-	lpcr &= ~(LPCR_ISL | LPCR_UPRT | LPCR_HR);
+	/* Radix may already be on (HRMOR shim): leave HR/UPRT alone */
+	if (lpcr & LPCR_HR)
+		lpcr &= ~LPCR_ISL;
+	else
+		lpcr &= ~(LPCR_ISL | LPCR_UPRT | LPCR_HR);
 	mtspr(SPRN_LPCR, lpcr);
 
 	cur_cpu_spec->mmu_features |= MMU_FTRS_HASH_BASE;

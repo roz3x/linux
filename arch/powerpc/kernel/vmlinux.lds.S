@@ -387,6 +387,18 @@ SECTIONS
 	. = ALIGN(PAGE_SIZE);
 	_edata  =  .;
 
+#ifdef CONFIG_PPC_BOOK3S_64
+	/*
+	 * Page tables for the HRMOR virtual-mode shim.  After _edata so they
+	 * take no space in the file image, and before the BSS so that
+	 * start_here_multiplatform's BSS clear never wipes live tables.
+	 */
+	. = ALIGN(65536);
+	.shim_tables (NOLOAD) : AT(ADDR(.shim_tables) - LOAD_OFFSET) {
+		*(.shim_tables)
+	}
+#endif
+
 /*
  * And finally the bss
  */
