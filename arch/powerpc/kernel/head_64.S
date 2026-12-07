@@ -406,6 +406,9 @@ generic_secondary_common_init:
 	clrldi  r17,r17,2
 	ld      r17,0(r17)
 	clrldi  r17,r17,2
+	/* PTCR is a raw physical address, HRMOR does not apply to it */
+	mfspr   r16,SPRN_HRMOR
+	add     r17,r17,r16
 	LOAD_REG_ADDR(r18, mmu_lpid_bits)
 	clrldi  r18,r18,2
 	ld      r18,0(r18)

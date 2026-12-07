@@ -559,8 +559,12 @@ static void __init radix_init_partition_table(void)
 	dw1 = __pa(process_tb) | (PRTB_SIZE_SHIFT - 12) | PATB_GR;
 	mmu_partition_table_set_entry(0, dw0, dw1, false);
 
-	if (hrmor_offset) {
-		/* PTCR is a raw physical address: HRMOR is not applied */
+	{
+		/*
+		 * mmu_partition_table_init() left PTCR on the shim tables.
+		 * PTCR is a raw physical address: HRMOR is not applied
+		 * (hrmor_offset is 0 for a normal bring-up).
+		 */
 		unsigned long ptcr = (__pa(partition_tb) + hrmor_offset) |
 				     (PATB_SIZE_SHIFT - 12);
 

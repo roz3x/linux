@@ -310,11 +310,12 @@ void __init mmu_partition_table_init(void)
 	/* Initialize the Partition Table with no entries */
 	partition_tb = memblock_alloc_or_panic(patb_size, patb_size);
 	/*
-	 * With HRMOR the MMU is already on (HRMOR shim) and running on the
-	 * shim tables: radix_init_partition_table() installs PTCR once
-	 * entry 0 is filled in, otherwise we would switch to an empty table.
+	 * The MMU is already on (shim) and running on the shim tables, with or
+	 * without an HRMOR offset: radix_init_partition_table() installs PTCR
+	 * once entry 0 is filled in, otherwise we would switch to an empty
+	 * table.
 	 */
-	if (hrmor_offset)
+	if (mfspr(SPRN_LPCR) & LPCR_HR)
 		return;
 
 	ptcr = __pa(partition_tb) | (PATB_SIZE_SHIFT - 12);

@@ -82,6 +82,13 @@ static void __restore_cpu_cpufeatures(void)
 		/* Already done in early setup
 		 */
 		mtspr(SPRN_LPCR, system_registers.lpcr);
+	} else {
+		/*
+		 * Radix was enabled before this point (HRMOR shim): keep
+		 * HR/UPRT but still restore the rest, otherwise secondaries
+		 * lack PECE0/HVICE and never wake on external interrupts.
+		 */
+		mtspr(SPRN_LPCR, system_registers.lpcr | LPCR_HR | LPCR_UPRT);
 	}
 
 	if (hv_mode) {
