@@ -22,6 +22,7 @@
 #include <linux/export.h>
 #include <linux/of.h>
 #include <linux/debugfs.h>
+#include <linux/aer.h>
 
 #include <linux/atomic.h>
 #include <asm/eeh.h>
@@ -240,11 +241,21 @@ static size_t eeh_dump_dev_log(struct eeh_dev *edev, char *buf, size_t len)
 	/* If AER capable, dump it */
 	cap = edev->aer_cap;
 	if (cap) {
+#if IS_ENABLED(CONFIG_PCIEAER)
+		__le32 raw[14];
+		struct aer_capability_regs aer_regs;
+		int aer_severity = AER_FATAL;
+		u32 uncor_status;
+#endif
+
 		n += scnprintf(buf+n, len-n, "pci-e AER:\n");
 		pr_warn("EEH: PCI-E AER capability register set follows:\n");
 
 		for (i=0; i<=13; i++) {
 			eeh_ops->read_config(edev, cap+4*i, 4, &cfg);
+#if IS_ENABLED(CONFIG_PCIEAER)
+			raw[i] = cpu_to_le32(cfg);
+#endif
 			n += scnprintf(buf+n, len-n, "%02x:%x\n", 4*i, cfg);
 
 			if ((i % 4) == 0) {
@@ -261,6 +272,20 @@ static size_t eeh_dump_dev_log(struct eeh_dev *edev, char *buf, size_t len)
 		}
 
 		pr_warn("%s\n", buffer);
+
+#if IS_ENABLED(CONFIG_PCIEAER)
+		if (edev->pdev) {
+			aer_cap_regs_unpack(&aer_regs, raw, sizeof(raw));
+			uncor_status = aer_regs.uncor_status & ~aer_regs.uncor_mask;
+			if (uncor_status)
+				aer_severity = (uncor_status & aer_regs.uncor_severity) ?
+						AER_FATAL : AER_NONFATAL;
+			else if (aer_regs.cor_status & ~aer_regs.cor_mask)
+				aer_severity = AER_CORRECTABLE;
+
+			pci_print_aer(edev->pdev, aer_severity, &aer_regs);
+		}
+#endif
 	}
 
 	return n;
