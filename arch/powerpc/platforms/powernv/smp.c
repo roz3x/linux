@@ -58,7 +58,7 @@ static void pnv_smp_setup_cpu(int cpu)
 
 	if (xive_enabled())
 		xive_smp_setup_cpu();
-	else if (cpu != boot_cpuid)
+	else if (cpu != boot_cpuid && !pnv_no_intc)
 		xics_setup_cpu();
 }
 
@@ -334,10 +334,12 @@ static void __init pnv_smp_probe(void)
 {
 	if (xive_enabled())
 		xive_smp_probe();
-	else
+	else if (!pnv_no_intc)
 		xics_smp_probe();
 
-	if (cpu_has_feature(CPU_FTR_DBELL)) {
+	if (pnv_no_intc) {
+		smp_ops->cause_ipi = doorbell_global_ipi;
+	} else if (cpu_has_feature(CPU_FTR_DBELL)) {
 		ic_cause_ipi = smp_ops->cause_ipi;
 		WARN_ON(!ic_cause_ipi);
 

@@ -146,6 +146,8 @@ void early_printk(const char *s, ...) { }
 struct dev_printk_info;
 
 #ifdef CONFIG_PRINTK
+extern char printk_partition_tag[8];
+
 asmlinkage __printf(4, 0)
 int vprintk_emit(int facility, int level,
 		 const struct dev_printk_info *dev_info,

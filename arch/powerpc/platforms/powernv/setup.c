@@ -260,11 +260,29 @@ static void __init pnv_init(void)
 #endif
 }
 
+/*
+ * Set when the device tree has neither a XIVE nor a XICS (e.g. the second
+ * kernel of a dual-kernel machine): no external interrupts, IPIs are
+ * doorbells only.
+ */
+bool pnv_no_intc;
+
+static unsigned int pnv_no_intc_get_irq(void)
+{
+	return 0;
+}
+
 static void __init pnv_init_IRQ(void)
 {
 	/* Try using a XIVE if available, otherwise use a XICS */
 	if (!xive_native_init())
 		xics_init();
+
+	if (!ppc_md.get_irq && cpu_has_feature(CPU_FTR_DBELL)) {
+		pr_info("PowerNV: no interrupt controller, doorbell IPIs only\n");
+		pnv_no_intc = true;
+		ppc_md.get_irq = pnv_no_intc_get_irq;
+	}
 
 	WARN_ON(!ppc_md.get_irq);
 }

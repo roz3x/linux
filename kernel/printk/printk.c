@@ -1373,6 +1373,9 @@ static size_t print_caller(u32 id, char *buf)
 #define print_caller(id, buf) 0
 #endif
 
+/* Partition banner ("[A] ", "[B] ") for dual-kernel runs; empty otherwise. */
+char printk_partition_tag[8];
+
 static size_t info_print_prefix(const struct printk_info  *info, bool syslog,
 				bool time, char *buf)
 {
@@ -1380,6 +1383,9 @@ static size_t info_print_prefix(const struct printk_info  *info, bool syslog,
 
 	if (syslog)
 		len = print_syslog((info->facility << 3) | info->level, buf);
+
+	if (printk_partition_tag[0])
+		len += sprintf(buf + len, "%s", printk_partition_tag);
 
 	if (time)
 		len += print_time(info->ts_nsec, buf + len);
