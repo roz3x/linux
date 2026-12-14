@@ -77,7 +77,20 @@ static void (*init_pmu_registers)(void);
 
 static void __restore_cpu_cpufeatures(void)
 {
-	mtspr(SPRN_LPCR, system_registers.lpcr);
+
+	if (!(mfspr(SPRN_LPCR) & LPCR_HR)) {
+		/* Already done in early setup
+		 */
+		mtspr(SPRN_LPCR, system_registers.lpcr);
+	} else {
+		/*
+		 * Radix was enabled before this point (HRMOR shim): keep
+		 * HR/UPRT but still restore the rest, otherwise secondaries
+		 * lack PECE0/HVICE and never wake on external interrupts.
+		 */
+		mtspr(SPRN_LPCR, system_registers.lpcr | LPCR_HR | LPCR_UPRT);
+	}
+
 	if (hv_mode) {
 		mtspr(SPRN_LPID, 0);
 		mtspr(SPRN_AMOR, ~0);
