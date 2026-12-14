@@ -42,6 +42,7 @@
 #include "powernv.h"
 #include "pci.h"
 #include "../../../../drivers/pci/pci.h"
+#include "../../mm/book3s64/internal.h"
 
 /* This array is indexed with enum pnv_phb_type */
 static const char * const pnv_phb_names[] = { "IODA2", "NPU_OCAPI" };
@@ -1025,7 +1026,7 @@ static void pnv_pci_ioda_dma_dev_setup(struct pci_dev *pdev)
 	pe->device_count++;
 
 	WARN_ON(get_dma_ops(&pdev->dev) != &dma_iommu_ops);
-	pdev->dev.archdata.dma_offset = pe->tce_bypass_base;
+	pdev->dev.archdata.dma_offset = pe->tce_bypass_base + hrmor_offset;
 	set_iommu_table_base(&pdev->dev, pe->table_group.tables[0]);
 
 	/* PEs with a DMA weight of zero won't have a group */
@@ -1114,7 +1115,7 @@ static bool pnv_pci_ioda_iommu_bypass_supported(struct pci_dev *pdev,
 
 	pe = &phb->ioda.pe_array[pdn->pe_number];
 	if (pe->tce_bypass_enabled) {
-		u64 top = pe->tce_bypass_base + memblock_end_of_DRAM() - 1;
+		u64 top = pe->tce_bypass_base + hrmor_offset + memblock_end_of_DRAM() - 1;
 		if (dma_mask >= top)
 			return true;
 	}
@@ -1309,7 +1310,7 @@ static void pnv_pci_ioda2_set_bypass(struct pnv_ioda_pe *pe, bool enable)
 	if (enable) {
 		phys_addr_t top = memblock_end_of_DRAM();
 
-		top = roundup_pow_of_two(top);
+		top = roundup_pow_of_two(top + hrmor_offset);
 		rc = opal_pci_map_pe_dma_window_real(pe->phb->opal_id,
 						     pe->pe_number,
 						     window_id,
@@ -1517,7 +1518,7 @@ static void pnv_ioda_setup_bus_dma(struct pnv_ioda_pe *pe, struct pci_bus *bus)
 
 	list_for_each_entry(dev, &bus->devices, bus_list) {
 		set_iommu_table_base(&dev->dev, pe->table_group.tables[0]);
-		dev->dev.archdata.dma_offset = pe->tce_bypass_base;
+		dev->dev.archdata.dma_offset = pe->tce_bypass_base + hrmor_offset;
 
 		if ((pe->flags & PNV_IODA_PE_BUS_ALL) && dev->subordinate)
 			pnv_ioda_setup_bus_dma(pe, dev->subordinate);
