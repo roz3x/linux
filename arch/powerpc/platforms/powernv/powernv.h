@@ -9,6 +9,8 @@
  */
 #include <asm/powernv.h>
 
+extern bool pnv_no_intc;
+
 #ifdef CONFIG_SMP
 extern void pnv_smp_init(void);
 #else
