@@ -388,7 +388,6 @@ _GLOBAL(generic_secondary_smp_init)
 	bcl	20,31,$+4
 1:	mflr	r11
 	addi	r11,r11,(2f - 1b)
-	tovirt(r11, r11)
 	mtctr	r11
 	bctr
 2:
@@ -916,6 +915,13 @@ __secondary_start:
 	LOAD_REG_ADDR(r3, start_secondary_prolog)
 	LOAD_REG_IMMEDIATE(r4, MSR_KERNEL)
 
+	/* Setting 0xc on paca_ptrs and the kernel jump location
+	 */
+	li      r17, -1
+	clrrdi  r17, r17, 62
+	or      r3, r17, r3
+	or      r13, r17, r13
+
 	mtspr	SPRN_SRR0,r3
 	mtspr	SPRN_SRR1,r4
 	RFI_TO_KERNEL
@@ -1095,6 +1101,15 @@ start_here_common:
 	stb	r0,PACAIRQSOFTMASK(r13)
 	li	r0,PACA_IRQ_HARD_DIS
 	stb	r0,PACAIRQHAPPENED(r13)
+
+	/* Setting 0xC on r1 (stack address), as we enteringC code now.
+	 * TODO: asm can be optimzed here
+	 */
+	mr      r10,r1
+	li      r9,-1
+	clrrdi  r9,r9,62
+	or      r9,r10,r9
+	mr      r1,r9
 
 	/* Generic kernel entry */
 	bl	CFUNC(start_kernel)
