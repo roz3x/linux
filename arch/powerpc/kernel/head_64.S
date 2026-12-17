@@ -988,6 +988,19 @@ start_here_multiplatform:
 	mtmsrd	r6			/* RI on */
 #endif
 
+	/*
+	 * Seed hrmor_offset/hrmor_pfn_offset from the HRMOR SPR: firmware
+	 * started us with it already programmed, and the same value is later
+	 * read from the DT "hrmor" node (radix_dt_scan_hrmor).  The page table
+	 * code needs it before early_init_devtree() has run.
+	 */
+	mfspr	r3,SPRN_HRMOR
+	LOAD_REG_ADDR(r4, hrmor_offset)
+	std	r3,0(r4)
+	srdi	r3,r3,PAGE_SHIFT
+	LOAD_REG_ADDR(r4, hrmor_pfn_offset)
+	std	r3,0(r4)
+
 #ifdef CONFIG_RELOCATABLE
 	/* Save the physical address we're running at in kernstart_addr */
 	LOAD_REG_ADDR(r4, kernstart_addr)

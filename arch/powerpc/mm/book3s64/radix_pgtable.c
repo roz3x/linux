@@ -42,6 +42,69 @@
 
 unsigned int mmu_base_pid;
 
+uint64_t hrmor_size;
+uint64_t hrmor_offset;
+uint64_t hrmor_pfn_size;
+uint64_t hrmor_pfn_offset;
+
+inline void radix__set_pte_at(struct mm_struct *mm, unsigned long addr,
+				 pte_t *ptep, pte_t pte, int percpu)
+{
+	/*
+	 * Nudge the pfn so it sits somewhere between the "REAL" pages
+	 */
+
+	uint64_t pfn = pte_pfn(pte);
+	uint64_t flags = pte_val(pte) & ~PTE_RPN_MASK;
+
+	if (pfn < hrmor_pfn_offset)
+	        pfn = pfn + hrmor_pfn_offset;
+
+	pfn <<= PAGE_SHIFT;
+	pfn &= PTE_RPN_MASK;
+
+	*ptep = __pte(pfn | flags);
+
+	/*
+	 * The architecture suggests a ptesync after setting the pte, which
+	 * orders the store that updates the pte with subsequent page table
+	 * walk accesses which may load the pte. Without this it may be
+	 * possible for a subsequent access to result in spurious fault.
+	 *
+	 * This is not necessary for correctness, because a spurious fault
+	 * is tolerated by the page fault handler, and this store will
+	 * eventually be seen. In testing, there was no noticable increase
+	 * in user faults on POWER9. Avoiding ptesync here is a significant
+	 * win for things like fork. If a future microarchitecture benefits
+	 * from ptesync, it should probably go into update_mmu_cache, rather
+	 * than set_pte_at (which is used to set ptes unrelated to faults).
+	 *
+	 * Spurious faults from the kernel memory are not tolerated, so there
+	 * is a ptesync in flush_cache_vmap, and __map_kernel_page() follows
+	 * the pte update sequence from ISA Book III 6.10 Translation Table
+	 * Update Synchronization Requirements.
+	 */
+}
+/* TODO: check if this required? */
+EXPORT_SYMBOL(radix__set_pte_at);
+
+inline unsigned long pte_pfn(pte_t pte)
+{
+	unsigned long pfn =  ((pte_val(pte) & PTE_RPN_MASK) >> PTE_RPN_SHIFT);
+
+	/*
+	 * As this is a previously "Nudged" value, we remove the pfn_offset
+	 * if it is in the expected range. The window is [offset, offset + size):
+	 * the first pfn after it belongs to whatever follows (for example a
+	 * second kernel's window) and must not be shifted.
+	 */
+	if (pfn < hrmor_pfn_size + hrmor_pfn_offset && pfn >= hrmor_pfn_offset)
+		pfn -= hrmor_pfn_offset;
+
+	return pfn;
+}
+EXPORT_SYMBOL(pte_pfn);
+
 static __ref void *early_alloc_pgtable(unsigned long size, int nid,
 			unsigned long region_start, unsigned long region_end)
 {
@@ -470,7 +533,7 @@ static void __init radix_init_pgtable(void)
 	 * Fill in the process table.
 	 */
 	rts_field = radix__get_tree_size();
-	process_tb->prtb0 = cpu_to_be64(rts_field | __pa(init_mm.pgd) | RADIX_PGD_INDEX_SIZE);
+	process_tb->prtb0 = cpu_to_be64(rts_field | __pa(init_mm.pgd) | hrmor_offset | RADIX_PGD_INDEX_SIZE);
 
 	/*
 	 * The init_mm context is given the first available (non-zero) PID,
@@ -495,9 +558,24 @@ static void __init radix_init_partition_table(void)
 
 	mmu_partition_table_init();
 	rts_field = radix__get_tree_size();
-	dw0 = rts_field | __pa(init_mm.pgd) | RADIX_PGD_INDEX_SIZE | PATB_HR;
+	dw0 = rts_field | __pa(init_mm.pgd) | hrmor_offset | RADIX_PGD_INDEX_SIZE | PATB_HR;
 	dw1 = __pa(process_tb) | (PRTB_SIZE_SHIFT - 12) | PATB_GR;
 	mmu_partition_table_set_entry(0, dw0, dw1, false);
+
+	{
+		/*
+		 * mmu_partition_table_init() left PTCR on the shim tables.
+		 * PTCR is a raw physical address: HRMOR is not applied
+		 * (hrmor_offset is 0 for a normal bring-up).
+		 */
+		unsigned long ptcr = (__pa(partition_tb) + hrmor_offset) |
+				     (PATB_SIZE_SHIFT - 12);
+
+		asm volatile("ptesync" : : : "memory");
+		set_ptcr_when_no_uv(ptcr);
+		powernv_set_nmmu_ptcr(ptcr);
+		isync();
+	}
 
 	pr_info("Initializing Radix MMU\n");
 }
@@ -521,6 +599,29 @@ static int __init get_idx_from_shift(unsigned int shift)
 		break;
 	}
 	return idx;
+}
+
+static int __init radix_dt_scan_hrmor(unsigned long node,
+                                      const char* uname, int depth,
+                                      void* data)
+{
+	const __be64 *prop;
+	int size;
+
+	if (!strcmp("hrmor", uname)) {
+
+		prop = of_get_flat_dt_prop(node, "offset", &size);
+		hrmor_offset = be64_to_cpu(prop[0]);
+		hrmor_pfn_offset = hrmor_offset/PAGE_SIZE;
+
+		prop = of_get_flat_dt_prop(node, "size", &size);
+		hrmor_size = be64_to_cpu(prop[0]);
+		hrmor_pfn_size = hrmor_size/PAGE_SIZE;
+
+		printk("hrmor_offset: %llx hrmor_size: %llx\n", hrmor_offset, hrmor_size);
+		return 1;
+	}
+	return 0;
 }
 
 static int __init radix_dt_scan_page_sizes(unsigned long node,
@@ -571,6 +672,9 @@ void __init radix__early_init_devtree(void)
 {
 	int rc;
 
+	/* Scanning for hrmor value */
+	of_scan_flat_dt(radix_dt_scan_hrmor, NULL);
+
 	/*
 	 * Try to find the available page sizes in the device-tree
 	 */
@@ -618,9 +722,13 @@ void __init radix__early_init_mmu(void)
 	__pud_table_size = RADIX_PUD_TABLE_SIZE;
 	__pgd_table_size = RADIX_PGD_TABLE_SIZE;
 
-	__pmd_val_bits = RADIX_PMD_VAL_BITS;
-	__pud_val_bits = RADIX_PUD_VAL_BITS;
-	__pgd_val_bits = RADIX_PGD_VAL_BITS;
+	__pmd_val_bits = RADIX_PMD_VAL_BITS | hrmor_offset;
+	__pud_val_bits = RADIX_PUD_VAL_BITS | hrmor_offset;
+	__pgd_val_bits = RADIX_PGD_VAL_BITS | hrmor_offset;
+
+	__pmd_masked_bits = 0xc0000000000000ffUL | hrmor_offset;
+	__pud_masked_bits = 0xc0000000000000ffUL | hrmor_offset;
+	__pgd_masked_bits = 0xc0000000000000ffUL | hrmor_offset;
 
 	__kernel_virt_start = RADIX_KERN_VIRT_START;
 	__vmalloc_start = RADIX_VMALLOC_START;
@@ -658,6 +766,17 @@ void __init radix__early_init_mmu(void)
 void radix__early_init_mmu_secondary(void)
 {
 	unsigned long lpcr;
+
+	/* Make sure userspace can't change the AMR */
+	mtspr(SPRN_UAMOR, 0);
+
+	/* if Host Radix is ready set, then we dont need
+	 * to follow thru with full initialization.
+	 */
+	if (mfspr(SPRN_LPCR) & LPCR_HR) {
+		return;
+	}
+
 	/*
 	 * update partition table control register and UPRT
 	 */
@@ -665,15 +784,13 @@ void radix__early_init_mmu_secondary(void)
 		lpcr = mfspr(SPRN_LPCR);
 		mtspr(SPRN_LPCR, lpcr | LPCR_UPRT | LPCR_HR);
 
-		set_ptcr_when_no_uv(__pa(partition_tb) |
+		set_ptcr_when_no_uv((__pa(partition_tb) + hrmor_offset) |
 				    (PATB_SIZE_SHIFT - 12));
 	}
 
 	radix__switch_mmu_context(NULL, &init_mm);
 	tlbiel_all();
 
-	/* Make sure userspace can't change the AMR */
-	mtspr(SPRN_UAMOR, 0);
 }
 
 /* Called during kexec sequence with MMU off */
