@@ -122,6 +122,17 @@ obj-$(CONFIG_PPC_DOORBELL)	+= dbell.o
 obj-$(CONFIG_JUMP_LABEL)	+= jump_label.o
 
 obj-$(CONFIG_PPC64)		+= head_64.o
+obj-$(CONFIG_PPC_BOOK3S_64)	+= shim_entry.o shim.o
+
+# shim.o runs with the MMU off before the kernel is relocated: no stack
+# protector (r13 is 0), no tracing or instrumentation, no libcalls.
+CFLAGS_shim.o += -fno-stack-protector -ffreestanding -fno-tree-loop-distribute-patterns
+CFLAGS_REMOVE_shim.o = $(CC_FLAGS_FTRACE)
+KASAN_SANITIZE_shim.o := n
+KCSAN_SANITIZE_shim.o := n
+KCOV_INSTRUMENT_shim.o := n
+GCOV_PROFILE_shim.o := n
+UBSAN_SANITIZE_shim.o := n
 obj-$(CONFIG_PPC_BOOK3S_32)	+= head_book3s_32.o
 obj-$(CONFIG_44x)		+= head_44x.o
 obj-$(CONFIG_PPC_8xx)		+= head_8xx.o

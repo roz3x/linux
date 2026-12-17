@@ -507,10 +507,14 @@ SYM_FUNC_START_LOCAL(start_initialization_book3s)
 	/* Switch off MMU if not already off */
 	bl	__mmu_off
 
-	/* Now the MMU is off, can return to our PAGE_OFFSET address */
-	tovirt(r25,r25)
+	/*
+	 * Now the MMU is off.  We are running at a low (bit 63 clear) EA that
+	 * HRMOR relocates, so do not build a 0xC000... address here: that would
+	 * bypass HRMOR.  shim_enter builds a minimal radix tree, turns the MMU
+	 * on and returns (rfid) to the PAGE_OFFSET alias of LR.
+	 */
 	mtlr	r25
-	blr
+	b	shim_enter
 SYM_FUNC_END(start_initialization_book3s)
 #endif
 
