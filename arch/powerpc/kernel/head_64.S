@@ -396,6 +396,45 @@ _GLOBAL(generic_secondary_smp_init)
 #endif
 
 generic_secondary_common_init:
+
+	/* Logic to enable mmu early on secondary cpu.
+	 * copies the value of PTCR, LPCR from primary
+	 * cpu.
+	 */
+	li      r17,0
+	li      r18,0
+	LOAD_REG_ADDR(r17, partition_tb)
+	clrldi  r17,r17,2
+	ld      r17,0(r17)
+	clrldi  r17,r17,2
+	/* PTCR is a raw physical address, HRMOR does not apply to it */
+	mfspr   r16,SPRN_HRMOR
+	add     r17,r17,r16
+	LOAD_REG_ADDR(r18, mmu_lpid_bits)
+	clrldi  r18,r18,2
+	ld      r18,0(r18)
+	clrldi  r18,r18,32
+	addi    r18,r18,4
+	addi    r18,r18,-12
+	or      r18,r18,r17
+	mtptcr  r18
+
+	mflpcr  r17
+	oris    r17,r17,80
+	mtlpcr  r17
+
+	mfmsr   r18
+	ori     r18,r18,48
+	bl      $+4
+	mflr    r17
+	addi    r17,r17,32
+	li      r16,-1
+	clrrdi  r16,r16,62
+	or      r17,r17,r16
+	mtsrr0  r17
+	mtsrr1  r18
+	rfid
+
 	/* Set up a paca value for this processor. Since we have the
 	 * physical cpu id in r24, we need to search the pacas to find
 	 * which logical id maps to our physical one.
