@@ -666,6 +666,20 @@ __boot_from_prom:
 	.previous
 
 __after_prom_start:
+#ifdef CONFIG_PPC_BOOK3S
+	/*
+	 * HRMOR direct boot (HRMOR != 0) never relocates/copies the kernel,
+	 * it runs where firmware loaded it.  Everything else takes the
+	 * classic path below.
+	 */
+	mfmsr	r7
+	rldicl.	r7,r7,64-MSR_HV_LG,63	/* HRMOR is hypervisor-only */
+	beq	0f
+	mfspr	r7,SPRN_HRMOR
+	cmpdi	cr0,r7,0
+	bne	__after_prom_start_hrmor
+0:
+#endif
 #ifdef CONFIG_RELOCATABLE
 	/* process relocations for the final address of the kernel */
 	lwz	r7,(FIXED_SYMBOL_ABS_ADDR(__run_at_load))(r26)
@@ -743,6 +757,35 @@ p_end: .8byte _end - copy_to_here
 5:	bl	copy_and_flush		/* copy the rest */
 
 9:	b	start_here_multiplatform
+
+#ifdef CONFIG_PPC_BOOK3S
+__after_prom_start_hrmor:
+	/*
+	 * HRMOR direct boot: firmware loaded us inside the HRMOR window and
+	 * the shim has the MMU on, so the kernel always runs where it was
+	 * loaded.  There is no "relocate to PAGE_OFFSET/0 and copy" step.
+	 */
+#ifdef CONFIG_RELOCATABLE
+	/* process relocations for the address we are running at */
+	mr	r25,r26
+	mr	r3,r25
+	bl	relocate
+#endif
+
+/*
+ * Only the exception vectors have to live at a fixed place: copy
+ * [0, __end_interrupts) to PAGE_OFFSET.  The shim maps it to HRMOR + 0,
+ * which is also where the hardware fetches real-mode (HV) interrupt vectors
+ * from.
+ */
+	LOAD_REG_IMMEDIATE(r3, PAGE_OFFSET)	/* quadrant 3 -> HRMOR + 0 */
+	mr	r4,r26			/* source: virtual address of _stext */
+	li	r6,0			/* start offset */
+	LOAD_REG_IMMEDIATE_SYM(r5, r11, FIXED_SYMBOL_ABS_ADDR(__end_interrupts))
+	bl	copy_and_flush
+
+	b	start_here_multiplatform
+#endif /* CONFIG_PPC_BOOK3S */
 
 /*
  * Copy routine used to copy the kernel to start at physical address 0
