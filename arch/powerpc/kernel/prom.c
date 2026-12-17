@@ -492,6 +492,19 @@ static int __init early_init_dt_scan_chosen_ppc(unsigned long node,
 		crashk_res.end = crashk_res.start + *lprop - 1;
 #endif
 
+#ifdef CONFIG_PRINTK
+	/* Dual kernel (HRMOR partitions): prefix every log line with [A]/[B] */
+	{
+		int chosen = of_get_flat_dt_subnode_by_name(node, "chosen");
+		const char *part = chosen < 0 ? NULL :
+			of_get_flat_dt_prop(chosen, "qemu,partition", NULL);
+
+		if (part && part[0] && !part[1])
+			snprintf(printk_partition_tag, sizeof(printk_partition_tag),
+				 "[%c] ", part[0]);
+	}
+#endif
+
 	/* break now */
 	return 1;
 }
