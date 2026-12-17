@@ -47,6 +47,39 @@
 #include <asm/exception-64e.h>
 #endif
 
+/*
+ * HRMOR direct boot detection.  HRMOR is a hypervisor-only SPR, so only read
+ * it when MSR[HV] is set (it would trap in a pseries guest).  HRMOR == 0 means
+ * a normal boot.  Clobbers \reg and cr0.
+ */
+#ifdef CONFIG_PPC_BOOK3S
+.macro BRANCH_IF_HRMOR reg, label
+	mfmsr	\reg
+	rldicl.	\reg,\reg,64-MSR_HV_LG,63
+	beq	1f
+	mfspr	\reg,SPRN_HRMOR
+	cmpdi	\reg,0
+1:	bne	\label
+.endm
+
+.macro BRANCH_IF_NO_HRMOR reg, label
+	mfmsr	\reg
+	rldicl.	\reg,\reg,64-MSR_HV_LG,63
+	beq	\label
+	mfspr	\reg,SPRN_HRMOR
+	cmpdi	\reg,0
+	beq	\label
+.endm
+#else
+/* No HRMOR on Book3E */
+.macro BRANCH_IF_HRMOR reg, label
+.endm
+
+.macro BRANCH_IF_NO_HRMOR reg, label
+	b	\label
+.endm
+#endif
+
 /* The physical memory is laid out such that the secondary processor
  * spin code sits at 0x0000...0x00ff. On server, the vectors follow
  * using the layout described in exceptions-64s.S
@@ -388,13 +421,19 @@ _GLOBAL(generic_secondary_smp_init)
 	bcl	20,31,$+4
 1:	mflr	r11
 	addi	r11,r11,(2f - 1b)
-	mtctr	r11
+	/* HRMOR boot: stay at the low EA, HRMOR relocates it */
+	BRANCH_IF_HRMOR r10, 3f
+	tovirt(r11, r11)
+3:	mtctr	r11
 	bctr
 2:
 	bl	relative_toc
 #endif
 
 generic_secondary_common_init:
+
+	/* Only needed for HRMOR direct boot */
+	BRANCH_IF_NO_HRMOR r17, 8f
 
 	/* Logic to enable mmu early on secondary cpu.
 	 * copies the value of PTCR, LPCR from primary
@@ -433,6 +472,7 @@ generic_secondary_common_init:
 	mtsrr0  r17
 	mtsrr1  r18
 	rfid
+8:
 
 	/* Set up a paca value for this processor. Since we have the
 	 * physical cpu id in r24, we need to search the pacas to find
@@ -551,8 +591,14 @@ SYM_FUNC_START_LOCAL(start_initialization_book3s)
 	 * bypass HRMOR.  shim_enter builds a minimal radix tree, turns the MMU
 	 * on and returns (rfid) to the PAGE_OFFSET alias of LR.
 	 */
+	BRANCH_IF_NO_HRMOR r3, 3f
 	mtlr	r25
 	b	shim_enter
+3:
+	/* Normal boot: the MMU is off, can return to our PAGE_OFFSET address */
+	tovirt(r25,r25)
+	mtlr	r25
+	blr
 SYM_FUNC_END(start_initialization_book3s)
 #endif
 
@@ -672,13 +718,7 @@ __after_prom_start:
 	 * it runs where firmware loaded it.  Everything else takes the
 	 * classic path below.
 	 */
-	mfmsr	r7
-	rldicl.	r7,r7,64-MSR_HV_LG,63	/* HRMOR is hypervisor-only */
-	beq	0f
-	mfspr	r7,SPRN_HRMOR
-	cmpdi	cr0,r7,0
-	bne	__after_prom_start_hrmor
-0:
+	BRANCH_IF_HRMOR r7, __after_prom_start_hrmor
 #endif
 #ifdef CONFIG_RELOCATABLE
 	/* process relocations for the final address of the kernel */
@@ -958,12 +998,14 @@ __secondary_start:
 	LOAD_REG_ADDR(r3, start_secondary_prolog)
 	LOAD_REG_IMMEDIATE(r4, MSR_KERNEL)
 
-	/* Setting 0xc on paca_ptrs and the kernel jump location
+	/* HRMOR boot: setting 0xc on paca_ptrs and the kernel jump location
 	 */
+	BRANCH_IF_NO_HRMOR r17, 1f
 	li      r17, -1
 	clrrdi  r17, r17, 62
 	or      r3, r17, r3
 	or      r13, r17, r13
+1:
 
 	mtspr	SPRN_SRR0,r3
 	mtspr	SPRN_SRR1,r4
@@ -1086,12 +1128,14 @@ start_here_multiplatform:
 	 * read from the DT "hrmor" node (radix_dt_scan_hrmor).  The page table
 	 * code needs it before early_init_devtree() has run.
 	 */
+	BRANCH_IF_NO_HRMOR r3, 1f
 	mfspr	r3,SPRN_HRMOR
 	LOAD_REG_ADDR(r4, hrmor_offset)
 	std	r3,0(r4)
 	srdi	r3,r3,PAGE_SHIFT
 	LOAD_REG_ADDR(r4, hrmor_pfn_offset)
 	std	r3,0(r4)
+1:
 
 #ifdef CONFIG_RELOCATABLE
 	/* Save the physical address we're running at in kernstart_addr */
@@ -1145,14 +1189,16 @@ start_here_common:
 	li	r0,PACA_IRQ_HARD_DIS
 	stb	r0,PACAIRQHAPPENED(r13)
 
-	/* Setting 0xC on r1 (stack address), as we enteringC code now.
+	/* HRMOR boot: setting 0xC on r1 (stack address), as we enteringC code now.
 	 * TODO: asm can be optimzed here
 	 */
+	BRANCH_IF_NO_HRMOR r10, 1f
 	mr      r10,r1
 	li      r9,-1
 	clrrdi  r9,r9,62
 	or      r9,r10,r9
 	mr      r1,r9
+1:
 
 	/* Generic kernel entry */
 	bl	CFUNC(start_kernel)
